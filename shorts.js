@@ -19,7 +19,7 @@ var editTargetId = null;
 var plTargetVideoId = null;
 var shortIndex = 0;
 var viewedSession = new Set();
-var busyButtons = new Set();
+var busyButtons = new Set(); var capturedThumbBlob = null;
 
 function el(tag, cls, text) {
   var e = document.createElement(tag);
@@ -292,7 +292,41 @@ var chkLbl = el('label'); chkLbl.style.display = 'flex'; chkLbl.style.alignItems
 var chk = el('input'); chk.id = 'vid-is-short'; chk.type = 'checkbox';
 chkLbl.appendChild(chk); chkLbl.appendChild(document.createTextNode('⚡ Выложить как вертикальный Short'));
 b2.appendChild(chkLbl);
-b2.appendChild(el('label', null, 'Файл видео (.mp4 / .webm, до 50 МБ):'));
+  b2.appendChild(el('label', null, 'Теги (через запятую):'));
+  var vTags = el('input', 'inp'); vTags.id = 'vid-tags'; vTags.type = 'text'; vTags.placeholder = 'пвп, нексус, gloryrise';
+  b2.appendChild(vTags);
+
+  var commChkLbl = el('label'); commChkLbl.style.display = 'flex'; commChkLbl.style.alignItems = 'center'; commChkLbl.style.gap = '8px'; commChkLbl.style.fontSize = '13px'; commChkLbl.style.marginBottom = '12px'; commChkLbl.style.cursor = 'pointer';
+  var commChk = el('input'); commChk.id = 'vid-allow-comm'; commChk.type = 'checkbox'; commChk.checked = true;
+  commChkLbl.appendChild(commChk); commChkLbl.appendChild(document.createTextNode('💬 Разрешить комментарии под видео'));
+  b2.appendChild(commChkLbl);
+
+  b2.appendChild(el('label', null, 'Обложка / Превью (.jpg / .png):'));
+  var tFile = el('input', 'inp'); tFile.id = 'vid-thumb-file'; tFile.type = 'file'; tFile.accept = 'image/png,image/jpeg,image/webp';
+  b2.appendChild(tFile);
+
+  var snapBtn = el('button', 'btn btn-out', '📸 Взять стоп-кадр из видео');
+  snapBtn.type = 'button'; snapBtn.style.width = '100%'; snapBtn.style.marginBottom = '8px';
+  snapBtn.onclick = captureFrameFromVideo;
+  b2.appendChild(snapBtn);
+
+  var prevBox = el('div', 'thumb-preview-box', 'Предпросмотр обложки'); prevBox.id = 'thumb-preview-box';
+  b2.appendChild(prevBox);
+
+  tFile.onchange = function(){
+    var f = tFile.files.item(0);
+    if (!f) return;
+    capturedThumbBlob = f;
+    var r = new FileReader();
+    r.onload = function(ev){
+      prevBox.innerHTML = '';
+      var im = el('img'); im.src = ev.target.result;
+      prevBox.appendChild(im);
+    };
+    r.readAsDataURL(f);
+  };
+
+  b2.appendChild(el('label', null, 'Файл видео (.mp4 / .webm, до 50 МБ):'));
 var vFile = el('input', 'inp'); vFile.id = 'vid-file'; vFile.type = 'file'; vFile.accept = 'video/mp4,video/webm';
 b2.appendChild(vFile);
 var pubB = el('button', 'btn', 'Опубликовать'); pubB.id = 'pub-btn'; pubB.style.width = '100%'; pubB.onclick = uploadVideo;
@@ -309,7 +343,10 @@ b3.appendChild(eTit);
 b3.appendChild(el('label', null, 'Новое описание:'));
 var eDesc = el('textarea', 'inp'); eDesc.id = 'edit-desc'; eDesc.rows = 3;
 b3.appendChild(eDesc);
-var svB = el('button', 'btn', 'Сохранить изменения'); svB.style.width = '100%'; svB.onclick = saveEditVideo;
+  b3.appendChild(el('label', null, 'Обновить обложку (.jpg / .png, необязательно):'));
+  var eThumb = el('input', 'inp'); eThumb.id = 'edit-thumb-file'; eThumb.type = 'file'; eThumb.accept = 'image/png,image/jpeg,image/webp';
+  b3.appendChild(eThumb);
+  var svB = el('button', 'btn', 'Сохранить изменения'); svB.style.width = '100%'; svB.onclick = saveEditVideo;
 b3.appendChild(svB);
 var cl3 = el('button', 'btn btn-out', 'Отмена'); cl3.style.width = '100%'; cl3.style.marginTop = '10px'; cl3.onclick = function(){ closeModal('edit-modal'); };
 b3.appendChild(cl3);
@@ -419,44 +456,93 @@ function logout() {
 localStorage.removeItem('gr_user');
 location.reload();
 }
-async function uploadVideo() {
-var u = getAuth();
-if (!u || !u.token) return alert('Сначала войди в аккаунт!');
-var title = document.getElementById('vid-title').value.trim() || 'Клип с сервера GloryRise';
-var desc = document.getElementById('vid-desc').value.trim();
-var cat = document.getElementById('vid-cat').value;
-var isShort = document.getElementById('vid-is-short').checked;
-var fileInput = document.getElementById('vid-file');
-var file = fileInput.files.item(0);
-if (!file) return alert('Выбери видеофайл!');
-if (file.size > 52428800) return alert('Файл больше 50 МБ!');
-var btn = document.getElementById('pub-btn');
-btn.textContent = 'Загрузка...'; btn.disabled = true;
-try {
-var safeName = Date.now() + '' + file.name.replace(/[^a-zA-Z0-9.-]/g, '');
-var upRes = await fetch(SB_URL + '/storage/v1/object/videos/' + safeName, {
-method: 'POST',
-headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': file.type || 'video/mp4' },
-body: file
-});
-if (!upRes.ok) { var errTxt = await upRes.text(); throw new Error('Ошибка облака: ' + errTxt); }
-var publicUrl = SB_URL + '/storage/v1/object/public/videos/' + safeName;
-var dbRes = await fetch(SB_URL + '/rest/v1/shorts', {
-method: 'POST',
-headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-body: JSON.stringify({ author: u.nick, title: title, description: desc, category: cat, is_short: isShort, video_url: publicUrl, likes: 0, views: 0 })
-});
-if (!dbRes.ok) throw new Error('Не удалось сохранить запись в базу');
-closeModal('upload-modal');
-document.getElementById('vid-title').value = '';
-document.getElementById('vid-desc').value = '';
-fileInput.value = '';
-await loadAllData();
-} catch (e) {
-alert('Ошибка: ' + e.message);
-} finally {
-btn.textContent = 'Опубликовать'; btn.disabled = false;
+function captureFrameFromVideo() {
+  var vf = document.getElementById('vid-file').files.item(0);
+  if (!vf) return alert('Сначала выбери видеофайл ниже, чтобы снять с него стоп-кадр!');
+  var tempVid = document.createElement('video');
+  tempVid.src = URL.createObjectURL(vf);
+  tempVid.muted = true;
+  tempVid.currentTime = 1.0;
+  tempVid.onloadeddata = function() {
+    tempVid.currentTime = Math.min(1.5, tempVid.duration / 2 || 0.5);
+  };
+  tempVid.onseeked = function() {
+    var canvas = document.createElement('canvas');
+    canvas.width = tempVid.videoWidth || 1280;
+    canvas.height = tempVid.videoHeight || 720;
+    var ctx = canvas.getContext('2d');
+    ctx.drawImage(tempVid, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(function(blob){
+      capturedThumbBlob = blob;
+      var box = document.getElementById('thumb-preview-box');
+      box.innerHTML = '';
+      var im = el('img'); im.src = URL.createObjectURL(blob);
+      box.appendChild(im);
+    }, 'image/jpeg', 0.88);
+  };
 }
+async function uploadVideo() {
+  var u = getAuth();
+  if (!u || !u.token) return alert('Сначала войди в аккаунт!');
+  var title = document.getElementById('vid-title').value.trim() || 'Клип с сервера GloryRise';
+  var desc = document.getElementById('vid-desc').value.trim();
+  var tags = document.getElementById('vid-tags').value.trim();
+  var allowComm = document.getElementById('vid-allow-comm').checked;
+  var cat = document.getElementById('vid-cat').value;
+  var isShort = document.getElementById('vid-is-short').checked;
+  var fileInput = document.getElementById('vid-file');
+  var file = fileInput.files.item(0);
+  if (!file) return alert('Выбери видеофайл!');
+  if (file.size > 52428800) return alert('Файл больше 50 МБ!');
+
+  var btn = document.getElementById('pub-btn');
+  btn.textContent = 'Загрузка...'; btn.disabled = true;
+
+  try {
+    var thumbUrl = '';
+    if (capturedThumbBlob) {
+      var tName = 'thumb_' + Date.now() + '.jpg';
+      var tRes = await fetch(SB_URL + '/storage/v1/object/videos/' + tName, {
+        method: 'POST',
+        headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'image/jpeg' },
+        body: capturedThumbBlob
+      });
+      if (tRes.ok) thumbUrl = SB_URL + '/storage/v1/object/public/videos/' + tName;
+    }
+
+    var safeName = Date.now() + '_' + file.name.replace(/[^a-zA-Z0-9._-]/g, '');
+    var upRes = await fetch(SB_URL + '/storage/v1/object/videos/' + safeName, {
+      method: 'POST',
+      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': file.type || 'video/mp4' },
+      body: file
+    });
+    if (!upRes.ok) { var errTxt = await upRes.text(); throw new Error('Ошибка облака: ' + errTxt); }
+
+    var publicUrl = SB_URL + '/storage/v1/object/public/videos/' + safeName;
+    var dbRes = await fetch(SB_URL + '/rest/v1/shorts', {
+      method: 'POST',
+      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      body: JSON.stringify({
+        author: u.nick, title: title, description: desc, category: cat,
+        is_short: isShort, video_url: publicUrl, thumb_url: thumbUrl,
+        tags: tags, allow_comments: allowComm, likes: 0, views: 0
+      })
+    });
+    if (!dbRes.ok) throw new Error('Не удалось сохранить запись в базу');
+
+    closeModal('upload-modal');
+    document.getElementById('vid-title').value = '';
+    document.getElementById('vid-desc').value = '';
+    document.getElementById('vid-tags').value = '';
+    document.getElementById('thumb-preview-box').textContent = 'Предпросмотр обложки';
+    capturedThumbBlob = null;
+    fileInput.value = '';
+    await loadAllData();
+  } catch (e) {
+    alert('Ошибка: ' + e.message);
+  } finally {
+    btn.textContent = 'Опубликовать'; btn.disabled = false;
+  }
 }
 function openEditModal(v) {
 editTargetId = v.id;
@@ -465,18 +551,32 @@ document.getElementById('edit-desc').value = v.description || '';
 openModal('edit-modal');
 }
 async function saveEditVideo() {
-if (!editTargetId) return;
-var title = document.getElementById('edit-title').value.trim();
-var desc = document.getElementById('edit-desc').value.trim();
-if (!title) return alert('Название не может быть пустым!');
-await fetch(SB_URL + '/rest/v1/shorts?id=eq.' + editTargetId, {
-method: 'PATCH',
-headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
-body: JSON.stringify({ title: title, description: desc })
-});
-closeModal('edit-modal');
-await loadAllData();
-if (currentWatchId === editTargetId) openWatch(editTargetId, true);
+  if (!editTargetId) return;
+  var title = document.getElementById('edit-title').value.trim();
+  var desc = document.getElementById('edit-desc').value.trim();
+  if (!title) return alert('Название не может быть пустым!');
+
+  var patchBody = { title: title, description: desc };
+  var ef = document.getElementById('edit-thumb-file').files.item(0);
+  if (ef) {
+    var tName = 'thumb_' + Date.now() + '.jpg';
+    var tRes = await fetch(SB_URL + '/storage/v1/object/videos/' + tName, {
+      method: 'POST',
+      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': ef.type || 'image/jpeg' },
+      body: ef
+    });
+    if (tRes.ok) patchBody.thumb_url = SB_URL + '/storage/v1/object/public/videos/' + tName;
+  }
+
+  await fetch(SB_URL + '/rest/v1/shorts?id=eq.' + editTargetId, {
+    method: 'PATCH',
+    headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(patchBody)
+  });
+  document.getElementById('edit-thumb-file').value = '';
+  closeModal('edit-modal');
+  await loadAllData();
+  if (currentWatchId === editTargetId) openWatch(editTargetId, true);
 }
 async function deleteVideo(id, videoUrl) {
   if (!confirm('Точно удалить это видео навсегда?')) return;
@@ -782,7 +882,17 @@ var authEl = document.getElementById('w-author');
 authEl.textContent = '@' + v.author + ' (' + subsCount + ' подп.)';
 authEl.onclick = function(){ closeWatch(); setSection('channel', v.author); };
 document.getElementById('w-meta').textContent = nextViews + ' просм. • ' + dateStr + ' • Категория: ' + (v.category || 'Общее');
-document.getElementById('w-desc').textContent = v.description ? v.description : 'Автор не добавил описание к этому ролику.';
+var descBox = document.getElementById('w-desc');
+descBox.innerHTML = '';
+if (v.tags) {
+var tWrap = el('div'); tWrap.style.marginBottom = '8px';
+v.tags.split(',').forEach(function(tg){
+var cleanT = tg.trim();
+if (cleanT) tWrap.appendChild(el('span', 'tag-pill', '#' + cleanT));
+});
+descBox.appendChild(tWrap);
+}
+descBox.appendChild(document.createTextNode(v.description ? v.description : 'Автор не добавил описание к этому ролику.'));
 var subSlot = document.getElementById('w-sub-slot');
 subSlot.innerHTML = '';
 if (!isOwner) {
